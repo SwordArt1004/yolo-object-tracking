@@ -2,7 +2,7 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
-      <module fileurl="file://$PROJECT_DIR$/.idea/Research-and-Using-Object-Detection-and-Object-Tracking-main.iml" filepath="$PROJECT_DIR$/.idea/Research-and-Using-Object-Detection-and-Object-Tracking-main.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/yolo-object-tracking.iml" filepath="$PROJECT_DIR$/.idea/yolo-object-tracking.iml" />
     </modules>
   </component>
 </project>

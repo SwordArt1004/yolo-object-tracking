@@ -2,7 +2,8 @@ import streamlit as st
 import pandas as pd
 import matplotlib.pyplot as plt
 from pathlib import Path
-from process import process_video, process_video_frame, process_video_frame_2, process_video_2
+# from process import process_video, process_video_frame, process_video_frame_2, process_video_2
+from process import process_video_2, process_video_frame
 import os
 from streamlit_drawable_canvas import st_canvas
 import cv2
@@ -114,6 +115,17 @@ if video_source == "Upload file":
                 image_placeholder.image(cv2.cvtColor(annotated_frame, cv2.COLOR_BGR2RGB), channels="RGB")
 
             # Gọi hàm process_video với callback
+            # if st.button("Xử lý và xem realtime"):
+            #     with st.spinner("Đang xử lý video và phát realtime..."):
+            #         process_video_2(
+            #             str(input_path),
+            #             str(output_path),
+            #             str(log_path),
+            #             roi_points=roi_points,
+            #             model_path="yolov8ft.pt",
+            #             frame_callback=show_frame_on_web
+            #         )
+            #     st.success("Hoàn tất xử lý video!")
             if st.button("Xử lý và xem realtime"):
                 with st.spinner("Đang xử lý video và phát realtime..."):
                     process_video_2(
@@ -121,8 +133,7 @@ if video_source == "Upload file":
                         str(output_path),
                         str(log_path),
                         roi_points=roi_points,
-                        model_path="yolov8ft.pt",
-                        frame_callback=show_frame_on_web
+                        frame_callback=show_frame_on_web  # Chỉ giữ lại các tham số này
                     )
                 st.success("Hoàn tất xử lý video!")
             
@@ -174,63 +185,123 @@ if video_source == "Upload file":
                 )
 
 
+# elif video_source == "Webcam trực tiếp":
+#     st.info("Nhấn 'Bắt đầu' để realtime. Nhấn 'Dừng' để dừng và xuất file.")
+#     col1, col2 = st.columns(2)
+#     start = col1.button("Bắt đầu")
+#     stop = col2.button("Dừng")
+#     image_placeholder = st.empty()
+#
+#     if start and not st.session_state["webcam_running"]:
+#         st.session_state["webcam_running"] = True
+#         st.session_state["frames_raw"] = []
+#         st.session_state["frames_annotated"] = []
+#
+#     if st.session_state["webcam_running"]:
+#         cap = cv2.VideoCapture(0)
+#         fps = 20
+#         ret, frame = cap.read()
+#         if not ret:
+#             st.error("Không lấy được frame webcam.")
+#             cap.release()
+#             st.session_state["webcam_running"] = False
+#         else:
+#             h, w = frame.shape[:2]
+#             roi_points = np.array([[0,0],[w-1,0],[w-1,h-1],[0,h-1]])
+#             while st.session_state["webcam_running"]:
+#                 ret, frame = cap.read()
+#                 if not ret:
+#                     st.warning("Không lấy được frame từ webcam.")
+#                     break
+#                 annotated_frame, _ = process_video_frame(frame, roi_points)
+#                 st.session_state["frames_raw"].append(frame.copy())
+#                 st.session_state["frames_annotated"].append(annotated_frame.copy())
+#                 image_placeholder.image(cv2.cvtColor(annotated_frame, cv2.COLOR_BGR2RGB), channels="RGB")
+#                 if stop:
+#                     st.session_state["webcam_running"] = False
+#                     break
+#             cap.release()
+#             # Lưu file khi dừng
+#             if len(st.session_state["frames_annotated"]) > 0:
+#                 now = datetime.now().strftime("%Y%m%d_%H%M%S")
+#                 h, w = st.session_state["frames_annotated"][0].shape[:2]
+#                 fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+#                 fourcc_ann = cv2.VideoWriter_fourcc(*'avc1')
+#                 video_raw_path = upload_dir / f"webcam_raw_{now}.mp4"
+#                 video_annotated_path = output_dir / f"webcam_annotated_{now}.mp4"
+#                 writer_raw = cv2.VideoWriter(str(video_raw_path), fourcc, fps, (w, h))
+#                 writer_ann = cv2.VideoWriter(str(video_annotated_path), fourcc_ann, fps, (w, h))
+#                 for f_raw, f_ann in zip(st.session_state["frames_raw"], st.session_state["frames_annotated"]):
+#                     writer_raw.write(f_raw)
+#                     writer_ann.write(f_ann)
+#                 writer_raw.release()
+#                 writer_ann.release()
+#                 st.success("Đã lưu video webcam gốc và annotated!")
+#
+#                 # Hiển thị lại video annotated
+#                 with open(video_annotated_path, "rb") as vfile:
+#                     st.video(vfile.read())
+#
+#                 # Reset lại list frame
+#                 st.session_state["frames_raw"] = []
+#                 st.session_state["frames_annotated"] = []
+
 elif video_source == "Webcam trực tiếp":
-    st.info("Nhấn 'Bắt đầu' để realtime. Nhấn 'Dừng' để dừng và xuất file.")
+    st.info("Nhấn 'Bắt đầu' để mở realtime. Nhấn 'Dừng' để giải phóng camera.")
     col1, col2 = st.columns(2)
     start = col1.button("Bắt đầu")
     stop = col2.button("Dừng")
     image_placeholder = st.empty()
 
-    if start and not st.session_state["webcam_running"]:
+    if start:
         st.session_state["webcam_running"] = True
         st.session_state["frames_raw"] = []
         st.session_state["frames_annotated"] = []
 
+    if stop:
+        st.session_state["webcam_running"] = False
+
     if st.session_state["webcam_running"]:
         cap = cv2.VideoCapture(0)
         fps = 20
-        ret, frame = cap.read()
-        if not ret:
-            st.error("Không lấy được frame webcam.")
-            cap.release()
-            st.session_state["webcam_running"] = False
-        else:
-            h, w = frame.shape[:2]
-            roi_points = np.array([[0,0],[w-1,0],[w-1,h-1],[0,h-1]])
-            while st.session_state["webcam_running"]:
-                ret, frame = cap.read()
-                if not ret:
-                    st.warning("Không lấy được frame từ webcam.")
-                    break
-                annotated_frame, _ = process_video_frame(frame, roi_points)
-                st.session_state["frames_raw"].append(frame.copy())
-                st.session_state["frames_annotated"].append(annotated_frame.copy())
-                image_placeholder.image(cv2.cvtColor(annotated_frame, cv2.COLOR_BGR2RGB), channels="RGB")
-                if stop:
-                    st.session_state["webcam_running"] = False
-                    break
-            cap.release()
-            # Lưu file khi dừng
-            if len(st.session_state["frames_annotated"]) > 0:
-                now = datetime.now().strftime("%Y%m%d_%H%M%S")
-                h, w = st.session_state["frames_annotated"][0].shape[:2]
-                fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-                fourcc_ann = cv2.VideoWriter_fourcc(*'avc1')
-                video_raw_path = upload_dir / f"webcam_raw_{now}.mp4"
-                video_annotated_path = output_dir / f"webcam_annotated_{now}.mp4"
-                writer_raw = cv2.VideoWriter(str(video_raw_path), fourcc, fps, (w, h))
-                writer_ann = cv2.VideoWriter(str(video_annotated_path), fourcc_ann, fps, (w, h))
-                for f_raw, f_ann in zip(st.session_state["frames_raw"], st.session_state["frames_annotated"]):
-                    writer_raw.write(f_raw)
-                    writer_ann.write(f_ann)
-                writer_raw.release()
-                writer_ann.release()
-                st.success("Đã lưu video webcam gốc và annotated!")
+        h, w = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        if h == 0 or w == 0:  # Dự phòng nếu không đọc được thông số webcam
+            h, w = 480, 640
+        roi_points = np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]])
 
-                # Hiển thị lại video annotated
-                with open(video_annotated_path, "rb") as vfile:
-                    st.video(vfile.read())
+        # Thêm nút dừng ngay trong giao diện lặp để thoát khẩn cấp
+        stop_realtime = st.button("Dừng khẩn cấp trực tiếp")
 
-                # Reset lại list frame
-                st.session_state["frames_raw"] = []
-                st.session_state["frames_annotated"] = []       
+        while cap.isOpened() and st.session_state["webcam_running"]:
+            ret, frame = cap.read()
+            if not ret or stop_realtime:
+                st.session_state["webcam_running"] = False
+                break
+
+            annotated_frame, _ = process_video_frame(frame, roi_points)
+            st.session_state["frames_raw"].append(frame.copy())
+            st.session_state["frames_annotated"].append(annotated_frame.copy())
+
+            # Cập nhật ảnh lên giao diện web mượt mà
+            image_placeholder.image(cv2.cvtColor(annotated_frame, cv2.COLOR_BGR2RGB), channels="RGB")
+
+        cap.release()
+
+        # Tiến hành lưu file video an toàn sau khi thoát vòng lặp
+        if len(st.session_state["frames_annotated"]) > 0:
+            now = datetime.now().strftime("%Y%m%d_%H%M%S")
+            fourcc_ann = cv2.VideoWriter_fourcc(*'avc1')
+            video_annotated_path = output_dir / f"webcam_annotated_{now}.mp4"
+            writer_ann = cv2.VideoWriter(str(video_annotated_path), fourcc_ann, fps, (w, h))
+
+            for f_ann in st.session_state["frames_annotated"]:
+                writer_ann.write(f_ann)
+            writer_ann.release()
+            st.success("Đã lưu video giám sát thành công!")
+
+            with open(video_annotated_path, "rb") as vfile:
+                st.video(vfile.read())
+
+            # Reset trạng thái
+            st.session_state["frames_raw"] = []
+            st.session_state["frames_annotated"] = []
