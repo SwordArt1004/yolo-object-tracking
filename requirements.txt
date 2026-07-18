@@ -1,0 +1,10 @@
+matplotlib==3.11.1
+numpy==2.5.1
+opencv_python==5.0.0.93
+pandas==3.0.3
+Pillow==12.3.0
+sahi==0.12.1
+streamlit==1.59.0
+streamlit_image_coordinates==0.4.0
+supervision==0.29.1
+ultralytics==8.4.90

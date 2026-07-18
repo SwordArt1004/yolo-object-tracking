@@ -1,26 +1,9 @@
 import cv2
 from collections import defaultdict, deque
 import supervision as sv
-from ultralytics import YOLO
 import numpy as np
 import pandas as pd
 from sahi.predict import get_sliced_prediction
-from sahi import AutoDetectionModel
-
-# =====================================================================
-# KHỞI TẠO MÔ HÌNH TOÀN CỤC
-# =====================================================================
-MODEL_PATH = "yolov8ft.pt"
-yolo_model = YOLO(MODEL_PATH)
-class_names = yolo_model.model.names
-
-# Khởi tạo SAHI (Được gọi định kỳ để tiết kiệm tài nguyên)
-sahi_model = AutoDetectionModel.from_pretrained(
-    model_path=MODEL_PATH,
-    model_type='yolov8',
-    confidence_threshold=0.25,
-    device="cuda"  # Đổi thành "cpu" nếu máy không có GPU rời
-)
 
 
 def process_video_2(
@@ -28,18 +11,21 @@ def process_video_2(
         output_path,
         log_path,
         roi_points,
+        yolo_model,
+        sahi_model,
         frame_callback=None,
-        frame_skip=2,  # Tần suất chạy YOLO thường (bỏ qua 1/2 số frame)
-        sahi_interval=30,  # Tần suất chạy SAHI (ví dụ: quét 1 lần mỗi 30 frame)
+        frame_skip=2,  # Frequency of normal YOLO run (skip 1/2 of frames)
+        sahi_interval=30,  # SAHI run frequency (e.g., scan once every 30 frames)
         meter_per_pixel=0.05
 ):
     source = np.array(roi_points)
     path = input_path
     video_info = sv.VideoInfo.from_video_path(path)
 
-    # Tính toán FPS thực tế sau khi Frame Skipping
+    # Calculate effective FPS after Frame Skipping
     effective_fps = video_info.fps / frame_skip
     byte_track = sv.ByteTrack(frame_rate=int(effective_fps))
+    class_names = yolo_model.model.names if hasattr(yolo_model, 'model') else yolo_model.names
 
     thickness = sv.calculate_optimal_line_thickness(resolution_wh=video_info.resolution_wh)
     text_scale = sv.calculate_optimal_text_scale(resolution_wh=video_info.resolution_wh)
@@ -65,7 +51,7 @@ def process_video_2(
 
     with sv.VideoSink(target_path=output_path, video_info=video_info, codec='avc1') as sink:
         for frame in frame_generator:
-            # --- 1. KỸ THUẬT FRAME SKIPPING ---
+            # --- 1. FRAME SKIPPING TECHNIQUE ---
             if frame_id % frame_skip != 0 and last_annotated_frame is not None:
                 if frame_callback is not None:
                     frame_callback(last_annotated_frame)
@@ -73,29 +59,29 @@ def process_video_2(
                 frame_id += 1
                 continue
 
-            # --- 2. NHẬN DIỆN YOLO MẶC ĐỊNH ---
+            # --- 2. DEFAULT YOLO DETECTION ---
             result = yolo_model(frame)[0]
             yolo_raw = sv.Detections.from_ultralytics(result)
 
-            # ĐỒNG BỘ HÓA: Tạo lại đối tượng detections sạch sẽ không chứa data dư thừa
-            # Việc này khắc phục lỗi ValueError khi gộp với kết quả của SAHI
+            # SYNCHRONIZATION: Recreate a clean detections object without redundant data
+            # This fixes the ValueError when merging with SAHI results
             detections = sv.Detections(
                 xyxy=yolo_raw.xyxy,
                 confidence=yolo_raw.confidence,
                 class_id=yolo_raw.class_id
             )
 
-            # --- 3. SAHI ĐỊNH KỲ & GIỚI HẠN VÙNG QUÉT (DYNAMIC ROI) ---
-            # Chỉ kích hoạt SAHI theo chu kỳ (ví dụ 1 lần/giây đối với video 30fps)
+            # --- 3. PULSED SAHI & DYNAMIC ROI ---
+            # Only activate SAHI periodically (e.g., 1 time/sec for 30fps video)
             if frame_id % sahi_interval == 0:
                 h, w, _ = frame.shape
 
-                # Giới hạn ROI: Chỉ lấy nửa trên của video (nơi xe ở xa, kích thước bé)
+                # Dynamic ROI: Only crop the upper half of the video (where objects are far/small)
                 crop_y1, crop_y2 = 0, int(h / 2)
                 crop_x1, crop_x2 = 0, w
                 frame_cropped = frame[crop_y1:crop_y2, crop_x1:crop_x2]
 
-                # Chạy SAHI trên vùng ảnh nhỏ với overlap cực thấp
+                # Run SAHI on the small cropped area with very low overlap
                 sahi_result = get_sliced_prediction(
                     frame_cropped,
                     sahi_model,
@@ -108,7 +94,7 @@ def process_video_2(
                 boxes, scores, class_ids = [], [], []
                 for obj in sahi_result.object_prediction_list:
                     x1, y1, x2, y2 = obj.bbox.to_xyxy()
-                    # Ánh xạ tọa độ từ vùng ảnh nửa trên về lại tọa độ màn hình gốc
+                    # Map coordinates from the upper half crop back to the original screen coordinates
                     boxes.append([x1 + crop_x1, y1 + crop_y1, x2 + crop_x1, y2 + crop_y1])
                     scores.append(obj.score.value)
                     class_ids.append(obj.category.id)
@@ -119,10 +105,10 @@ def process_video_2(
                         confidence=np.array(scores),
                         class_id=np.array(class_ids)
                     )
-                    # Hợp nhất mượt mà hộp nhận diện của YOLO thường và SAHI
+                    # Smoothly merge the detection boxes of standard YOLO and SAHI
                     detections = sv.Detections.merge([detections, sahi_detections])
 
-            # --- 4. LỌC THEO VÙNG CHỌN & THEO DÕI (TRACKING) ---
+            # --- 4. ROI FILTERING & TRACKING ---
             detections = detections[polygon_zone.trigger(detections)]
             detections = byte_track.update_with_detections(detections=detections)
             object_count = len(detections)
@@ -143,7 +129,7 @@ def process_video_2(
                     distance_pixel = abs(coor_start - coor_end)
                     distance_meter = distance_pixel * meter_per_pixel
 
-                    # Bù đắp thời gian do Frame Skipping
+                    # Compensate time calculation due to Frame Skipping
                     time = (len(coordinates[tracker_id]) * frame_skip) / video_info.fps
                     speed = distance_meter / time * 3.6
                     labels.append(f"#{tracker_id} {class_names[class_id]} {speed:.2f} km/h")
@@ -159,7 +145,7 @@ def process_video_2(
                         "y2": y2
                     })
 
-            # --- 5. VẼ KẾT QUẢ ---
+            # --- 5. ANNOTATION ---
             annotated_frame = frame.copy()
             annotated_frame = sv.draw_polygon(scene=annotated_frame, polygon=source, color=sv.Color.RED)
             annotated_frame = trace_annotator.annotate(scene=annotated_frame, detections=detections)
@@ -189,17 +175,27 @@ def process_video_2(
         df.to_csv(log_path, index=False)
 
 
-def process_video_frame(frame, roi_points, meter_per_pixel=0.05):
+def process_webcam_frame(frame, roi_points, yolo_model, tracker):
     """
-    Hàm xử lý nhanh từng khung hình độc lập (Dùng cho nhánh Webcam trực tiếp)
+    Fast and lightweight processing for real-time webcam streams.
+    Includes Detection + ROI Filtering + Tracking. (No SAHI, No Speed Calculation)
     """
     source = np.array(roi_points)
+    class_names = yolo_model.model.names if hasattr(yolo_model, 'model') else yolo_model.names
+
+    # 1. Detection
     result = yolo_model(frame)[0]
     detections = sv.Detections.from_ultralytics(result)
+
+    # 2. ROI Filtering
     polygon_zone = sv.PolygonZone(source)
     detections = detections[polygon_zone.trigger(detections)]
-    object_count = len(detections) if detections is not None else 0
 
+    # 3. Tracking (Update IDs)
+    detections = tracker.update_with_detections(detections=detections)
+    object_count = len(detections)
+
+    # 4. Annotation
     annotated_frame = frame.copy()
     annotated_frame = sv.draw_polygon(scene=annotated_frame, polygon=source, color=sv.Color.RED)
 
@@ -211,18 +207,14 @@ def process_video_frame(frame, roi_points, meter_per_pixel=0.05):
     )
 
     labels = []
-    try:
-        if detections.class_id is not None:
-            for class_id in detections.class_id:
-                labels.append(class_names[class_id])
-        else:
-            labels = ["object"] * len(detections)
-    except Exception:
-        labels = ["object"] * len(detections)
+    for tracker_id, class_id in zip(detections.tracker_id, detections.class_id):
+        class_name = class_names[class_id] if class_names else "object"
+        labels.append(f"#{tracker_id} {class_name}")
 
     annotated_frame = bounding_box_annotator.annotate(scene=annotated_frame, detections=detections)
     annotated_frame = label_annotator.annotate(scene=annotated_frame, detections=detections, labels=labels)
 
+    # Draw Count Text
     text = f"Objects Count: {object_count}"
     font = cv2.FONT_HERSHEY_SIMPLEX
     font_scale = 1.2

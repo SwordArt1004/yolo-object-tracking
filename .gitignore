@@ -1,0 +1,17 @@
+
+.idea/
+*.iml
+*.iws
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+data/
+*.mp4
+*.avi
+*.mkv
+*.csv
+.DS_Store
+Thumbs.db
